@@ -1,0 +1,79 @@
+# 시간 단위는 초, 거리 단위는 블록입니다. /omen reload 로 다시 읽습니다.
+
+# false 면 같은 팀(/team)과 자기 소유 펫은 스킬에 맞지 않습니다.
+friendly-fire: false
+give-on-join: false
+
+# OmenPack.zip 을 웹에 올렸다면 주소와 SHA-1 을 적으세요. 비워 두면 보내지 않습니다.
+resource-pack:
+  url: ""
+  sha1: ""
+  required: false
+
+# 좌클릭 공격. 기본값은 다이아몬드 검 + 인챈트 수준입니다.
+melee:
+  damage: 7           # 다이아몬드 검의 기본 공격력
+  attack-speed: 1.6
+  enchantments:       # 0 이면 끕니다
+    sharpness: 5      # 날카로움 V (+3)
+    fire_aspect: 2    # 발화 II
+    knockback: 2      # 밀치기 II
+    looting: 3        # 약탈 III
+
+# 발로란트 키를 쓰려면 클라이언트 조작 설정을 아래처럼 바꿉니다.
+#   핫바 6번 칸 = C, 핫바 7번 칸 = E, 핫바 8번 칸 = X, 손 바꾸기 = R, 버리기 = Q
+controls:
+  shrouded-step-slot: 6
+  dark-cover-slot: 7
+  from-the-shadows-slot: 8
+
+# C : 어둠의 발걸음 (좌클릭으로 이동)
+shrouded-step:
+  range: 30
+  charges: 2
+  cooldown: 8         # 충전 1개가 다시 차는 시간
+  cast-delay: 0.6
+  # true 면 조준 단계 없이 바로 이동합니다.
+  quick-cast: false
+
+# Q : 피해망상 (Q 로 꺼내 좌클릭으로 발사)
+paranoia:
+  quick-cast: false
+  # 아군에게도 맞습니다.
+  affects-allies: true
+  # 맞은 사람의 게임 소리를 끊습니다.
+  deafen: true
+  range: 35
+  radius: 2.5
+  speed: 1.4          # 틱당 이동 거리
+  duration: 3
+  cooldown: 15
+  through-walls: true
+  # 맞은 대상을 시전자에게만 벽 너머로 보이는 윤곽선으로 표시합니다.
+  show-hits: true
+  # 화면 효과: 피해망상의 어둠과 장막 조준의 위상 시점 (리소스팩 필요)
+  # always = 항상, auto = 이 플러그인이 보낸 팩을 적용한 사람만, never = 끔
+  screen-overlay: always
+
+# E : 어둠의 장막 (좌클릭 멀리, 우클릭 가까이, E 던지기, R 시점)
+dark-cover:
+  range: 40
+  radius: 5
+  duration: 15
+  charges: 2
+  # 조준점이 바닥에서 이 높이 안이면 바닥으로 떨어집니다(초록 ▼ 표시). 더 높으면 공중에 뜹니다.
+  fall-height: 5
+  # true 면 충전이 남아 있을 때 던진 뒤에도 조준 상태를 유지합니다.
+  stay-equipped: false
+  recharge: 30
+  # 몬스터가 연막 너머의 대상을 노리지 못하게 합니다.
+  blocks-mob-sight: true
+
+# X : 그림자 습격
+from-the-shadows:
+  cooldown: 120       # 2분에 1번
+  channel: 4
+  max-distance: 0     # 0 = 제한 없음 (월드 보더 안)
+  # 지도에서 아직 생성되지 않은 지형으로도 이동 허용
+  allow-ungenerated: true
+  refund-on-cancel: false

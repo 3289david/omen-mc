@@ -1,0 +1,18 @@
+name: OmenMC
+version: '${version}'
+main: dev.omenmc.OmenPlugin
+api-version: '1.21'
+description: Omen's four abilities on a single gauntlet
+
+commands:
+  omen:
+    description: 오멘의 장갑 명령어
+    usage: /omen help
+
+permissions:
+  omen.use:
+    description: 오멘의 장갑 사용
+    default: true
+  omen.admin:
+    description: 지급, 설정 리로드, 포인트 조작
+    default: op
