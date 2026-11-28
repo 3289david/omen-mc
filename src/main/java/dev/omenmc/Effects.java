@@ -25,6 +25,7 @@ import java.util.Set;
 public final class Effects {
     public static final NamespacedKey SMOKE_MODEL = new NamespacedKey("omen", "smoke");
     public static final NamespacedKey RING_MODEL = new NamespacedKey("omen", "ring");
+    public static final NamespacedKey COVER_PREVIEW_MODEL = new NamespacedKey("omen", "cover_preview");
     public static final NamespacedKey PARANOIA_MODEL = new NamespacedKey("omen", "paranoia");
     public static final Color VIOLET = Color.fromRGB(120, 55, 230);
     public static final Color SHADOW = Color.fromRGB(28, 14, 52);
@@ -93,6 +94,7 @@ public final class Effects {
             entity.setBillboard(Display.Billboard.CENTER);
             entity.setSeeThrough(true);
             entity.setShadowed(true);
+            entity.setBackgroundColor(Color.fromARGB(0, 0, 0, 0));
             entity.setTransformation(transformation(new Vector3f(), new Quaternionf(), 1.4f));
             prepare(entity);
         });

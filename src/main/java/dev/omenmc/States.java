@@ -25,6 +25,10 @@ public final class States {
         public boolean coverPhased = true;
         /** The right button counts as held until this tick. */
         public long rightHeldUntil;
+        /** The left button counts as held until this tick. */
+        public long leftHeldUntil;
+        /** True between pressing the left button on a block and letting it go. */
+        public boolean leftDigging;
         public long lastDropTick = -100;
         public long lastRightTick = -100;
         public long lastSwingTick = -100;

@@ -12,9 +12,13 @@ import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.Particle;
-import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
@@ -47,16 +51,31 @@ public final class DarkCover implements Listener {
     private static final float MODEL_SIZE = 3f;
     private static final double MIN_DISTANCE = 2;
     private static final double REST_HEIGHT = 1.5;
+    /** Steepest line of sight followed, so looking straight down still moves forward. */
+    private static final double MAX_SLOPE = 3;
     private static final Component PHASE_VEIL = Component.text("\uE003", NamedTextColor.WHITE)
             .font(Key.key("omen", "overlay"));
-    /** Marker movement per click and per tick of a held button, in blocks. */
-    private static final double STEP = 4;
-    private static final double GLIDE = 0.8;
+    /** Marker movement per tick while a button is held, in blocks. */
+    private static final double GLIDE = 0.5;
+    /**
+     * Ticks a press keeps counting as held. Holding the button against a block
+     * swings the arm every tick, so the marker keeps gliding until release.
+     */
+    private static final int HOLD_WINDOW = 3;
+    private static final NamespacedKey REACH = new NamespacedKey("omen", "cover_reach");
+    /** How far out the invisible hold target sits when aiming at open air. */
+    private static final double ANCHOR_DISTANCE = 48;
+    private static final NamespacedKey NO_BREAK = new NamespacedKey("omen", "cover_no_break");
+    private static final double AIM_REACH = 64;
 
+    /** The aiming view: a see-through globe of the smoke's size, its centre and the range bar. */
     private static final class Preview {
-        BlockDisplay box;
-        /** Green triangle, present while the smoke would fall to the ground. */
+        ItemDisplay globe;
+        TextDisplay centre;
+        TextDisplay range;
+        /** Green triangle and ground circle, present while the smoke would fall to the ground. */
         TextDisplay arrow;
+        ItemDisplay ground;
     }
 
     private static final class Smoke {
@@ -73,6 +92,8 @@ public final class DarkCover implements Listener {
     private final OmenPlugin plugin;
     private final List<Smoke> smokes = new ArrayList<>();
     private final Map<UUID, Preview> previews = new HashMap<>();
+    /** Fake barrier position per aiming player, see holdTarget. */
+    private final Map<UUID, Location> anchors = new HashMap<>();
     /** Players currently seeing the phase tint. */
     private final Set<UUID> veiled = new HashSet<>();
 
@@ -82,27 +103,92 @@ public final class DarkCover implements Listener {
 
     /** Called when the orb is equipped: the marker starts where the player looks. */
     public void equip(Player player) {
+        extendReach(player);
         States.State state = plugin.states().of(player);
         double range = plugin.getConfig().getDouble("dark-cover.range");
         RayTraceResult hit = player.rayTraceBlocks(range, FluidCollisionMode.NEVER);
-        double seen = hit == null ? range / 2
-                : hit.getHitPosition().distance(player.getEyeLocation().toVector());
+        Vector eye = player.getEyeLocation().toVector();
+        double seen = hit == null ? range / 2 : Math.hypot(hit.getHitPosition().getX() - eye.getX(),
+                hit.getHitPosition().getZ() - eye.getZ());
         state.coverDistance = Math.max(MIN_DISTANCE, seen);
         state.coverPhased = true;
         state.rightHeldUntil = 0;
+        state.leftHeldUntil = 0;
+        state.leftDigging = false;
     }
 
-    /** Left button: a click moves the marker a step, holding it on a block keeps it moving. */
+    /**
+     * The client only keeps reporting a held left button while the crosshair is on a
+     * block it can reach. Lengthening the reach while aiming puts far ground and
+     * walls in range, so holding the button glides the marker like the right one.
+     */
+    private void extendReach(Player player) {
+        AttributeInstance reach = player.getAttribute(Attribute.BLOCK_INTERACTION_RANGE);
+        if (reach != null && reach.getModifier(REACH) == null) {
+            reach.addTransientModifier(new AttributeModifier(REACH, AIM_REACH, AttributeModifier.Operation.ADD_NUMBER));
+        }
+        // A block the client finishes breaking ends the held press, so nothing may finish.
+        AttributeInstance speed = player.getAttribute(Attribute.BLOCK_BREAK_SPEED);
+        if (speed != null && speed.getModifier(NO_BREAK) == null) {
+            speed.addTransientModifier(new AttributeModifier(NO_BREAK, -1, AttributeModifier.Operation.MULTIPLY_SCALAR_1));
+        }
+    }
+
+    /**
+     * Looking at the sky leaves nothing under the crosshair, and then the client
+     * reports nothing while the left button is held. An invisible barrier that only
+     * this player sees, far out on the line of sight, gives the button something to
+     * hold on to.
+     */
+    private void holdTarget(Player player, long now) {
+        Location eye = player.getEyeLocation();
+        Vector look = eye.getDirection();
+        World world = player.getWorld();
+        Location want = null;
+        if (world.rayTraceBlocks(eye, look, ANCHOR_DISTANCE + 1, FluidCollisionMode.NEVER, true) == null) {
+            Location spot = eye.clone().add(look.clone().multiply(ANCHOR_DISTANCE));
+            if (spot.getY() > world.getMinHeight() && spot.getY() < world.getMaxHeight() - 1
+                    && spot.isChunkLoaded() && spot.getBlock().getType().isAir()) {
+                want = spot.getBlock().getLocation();
+            }
+        }
+        Location have = anchors.get(player.getUniqueId());
+        if (have != null && !have.equals(want)) {
+            player.sendBlockChange(have, have.getBlock().getBlockData());
+            anchors.remove(player.getUniqueId());
+            have = null;
+        }
+        // sent again now and then in case the server corrected the client
+        if (want != null && (have == null || now % 5 == 0)) {
+            player.sendBlockChange(want, Material.BARRIER.createBlockData());
+            anchors.put(player.getUniqueId(), want);
+        }
+    }
+
+    private void dropHoldTarget(Player player) {
+        Location have = anchors.remove(player.getUniqueId());
+        if (have != null && player.isOnline() && player.getWorld().equals(have.getWorld())) {
+            player.sendBlockChange(have, have.getBlock().getBlockData());
+        }
+    }
+
+    public void restoreReach(Player player) {
+        dropHoldTarget(player);
+        AttributeInstance reach = player.getAttribute(Attribute.BLOCK_INTERACTION_RANGE);
+        if (reach != null && reach.getModifier(REACH) != null) reach.removeModifier(REACH);
+        AttributeInstance speed = player.getAttribute(Attribute.BLOCK_BREAK_SPEED);
+        if (speed != null && speed.getModifier(NO_BREAK) != null) speed.removeModifier(NO_BREAK);
+    }
+
+    /** Left button: the marker glides away while the button is held. */
     public void pushAway(Player player) {
         States.State state = plugin.states().of(player);
-        boolean held = States.now() - state.lastSwingTick <= 2;
-        state.lastSwingTick = States.now();
-        move(state, held ? GLIDE : STEP);
+        state.leftHeldUntil = States.now() + HOLD_WINDOW;
     }
 
     /** Right button: the client repeats it while held, so keep gliding until it stops. */
     public void pullCloser(Player player) {
-        plugin.states().of(player).rightHeldUntil = States.now() + 5;
+        plugin.states().of(player).rightHeldUntil = States.now() + HOLD_WINDOW + 1;
     }
 
     private void move(States.State state, double amount) {
@@ -125,19 +211,52 @@ public final class DarkCover implements Listener {
      * In the phased view the marker passes through walls; in the normal view it
      * stops at the first surface.
      */
+    /**
+     * The marker distance is measured along the ground in the direction the player
+     * faces, so pushing it while looking down moves it across the terrain instead of
+     * into it. Its height follows the line of sight at that distance.
+     */
     private Location marker(Player player) {
         States.State state = plugin.states().of(player);
         Location eye = player.getEyeLocation();
-        Vector direction = eye.getDirection();
+        Vector look = eye.getDirection();
+        double flat = Math.hypot(look.getX(), look.getZ());
+        Vector heading = flat < 1e-3
+                ? new Vector(-Math.sin(Math.toRadians(eye.getYaw())), 0, Math.cos(Math.toRadians(eye.getYaw())))
+                : new Vector(look.getX() / flat, 0, look.getZ() / flat);
+        double slope = flat < 1e-3 ? 0 : Math.max(-MAX_SLOPE, Math.min(MAX_SLOPE, look.getY() / flat));
+        double distance = state.coverDistance;
+        Location point = eye.clone().add(heading.clone().multiply(distance)).add(0, slope * distance, 0);
+
         if (!state.coverPhased) {
-            RayTraceResult hit = player.getWorld().rayTraceBlocks(eye, direction, state.coverDistance,
+            // the normal view stops at the first wall in the way
+            Vector toPoint = point.toVector().subtract(eye.toVector());
+            RayTraceResult hit = player.getWorld().rayTraceBlocks(eye, toPoint, toPoint.length(),
                     FluidCollisionMode.NEVER, true);
             if (hit != null && hit.getHitBlockFace() != null) {
-                return hit.getHitPosition().toLocation(player.getWorld())
+                point = hit.getHitPosition().toLocation(player.getWorld())
                         .add(hit.getHitBlockFace().getDirection().multiply(0.1));
             }
         }
-        return eye.add(direction.multiply(state.coverDistance));
+        return onGround(point, eye.getY());
+    }
+
+    /**
+     * A point that the line of sight carried into or under the ground is put back on
+     * top of it. The search starts at eye height so ceilings above do not count.
+     */
+    private static Location onGround(Location point, double eyeY) {
+        Location at = point.clone();
+        int x = at.getBlockX();
+        int z = at.getBlockZ();
+        int top = (int) Math.floor(Math.max(at.getY(), eyeY));
+        for (int y = Math.min(top, at.getWorld().getMaxHeight() - 1); y >= at.getWorld().getMinHeight(); y--) {
+            if (!at.getWorld().getBlockAt(x, y, z).isPassable()) {
+                if (at.getY() < y + 1) at.setY(y + 1.01);
+                return at;
+            }
+        }
+        return at;
     }
 
     /** A marker close to the ground drops onto it; a higher one stays in the air. */
@@ -210,8 +329,11 @@ public final class DarkCover implements Listener {
         for (Player player : Bukkit.getOnlinePlayers()) {
             States.State state = plugin.states().of(player);
             if (state.aiming != Skill.DARK_COVER) continue;
-            if (now < state.rightHeldUntil) move(state, -GLIDE);
-            if (now % 2 == 0) preview(player, now);
+            boolean pushing = state.leftDigging || now < state.leftHeldUntil;
+            boolean pulling = now < state.rightHeldUntil;
+            if (pushing != pulling) move(state, pushing ? GLIDE : -GLIDE);
+            holdTarget(player, now);
+            preview(player, now);
             if (now % 10 == 0) veil(player, state.coverPhased);
         }
         if (now % 10 == 0 && !smokes.isEmpty() && plugin.getConfig().getBoolean("dark-cover.blocks-mob-sight")) {
@@ -272,56 +394,77 @@ public final class DarkCover implements Listener {
     private void preview(Player player, long now) {
         Placement placement = placement(player);
         Location centre = placement.centre();
-        double radius = plugin.getConfig().getDouble("dark-cover.radius");
-        for (int i = 0; i < 28; i++) {
-            double angle = Math.PI * 2 * i / 28 + now / 30.0;
-            double a = Math.cos(angle) * radius;
-            double b = Math.sin(angle) * radius;
-            Effects.privateDust(player, centre.clone().add(a, 0, b), Effects.VIOLET, 1.2f);
-            Effects.privateDust(player, centre.clone().add(a, b, 0), Effects.VIOLET, 1.2f);
-            Effects.privateDust(player, centre.clone().add(0, a, b), Effects.VIOLET, 1.2f);
-        }
-        Location base = centre.clone().subtract(0, 0.5, 0);
+        float radius = (float) plugin.getConfig().getDouble("dark-cover.radius");
+        float lift = radius + 0.5f;
+        Location base = centre.clone().subtract(0, lift, 0);
+        Location bar = centre.clone().subtract(0, 0.75, 0);
+
         Preview marker = previews.get(player.getUniqueId());
-        if (marker != null && (!marker.box.isValid() || !marker.box.getWorld().equals(centre.getWorld()))) {
+        if (marker != null && (!marker.globe.isValid() || !marker.globe.getWorld().equals(centre.getWorld()))) {
             clearPreview(player);
             marker = null;
         }
         if (marker == null) {
             marker = new Preview();
-            // the glowing box keeps the marker visible behind walls
-            marker.box = plugin.effects().outline(base, Material.PURPLE_STAINED_GLASS, 1f, 1f, Effects.VIOLET, player);
+            // standing under the globe keeps the whole of it inside the culling box
+            marker.globe = plugin.effects().model(Effects.upright(base), Effects.COVER_PREVIEW_MODEL,
+                    radius * 2 / MODEL_SIZE, new Quaternionf(), player);
+            marker.globe.setTransformation(Effects.transformation(new Vector3f(0, lift, 0), new Quaternionf(),
+                    radius * 2 / MODEL_SIZE));
+            marker.globe.setDisplayWidth(radius * 2 + 1);
+            marker.globe.setDisplayHeight(radius * 2 + 1);
+            marker.globe.setTeleportDuration(2);
+            marker.centre = plugin.effects().label(centre, Component.text("◈", NamedTextColor.LIGHT_PURPLE), player);
+            marker.range = plugin.effects().label(bar, Component.empty(), player);
             previews.put(player.getUniqueId(), marker);
         }
-        marker.box.teleport(Effects.upright(base));
+        marker.globe.teleport(Effects.upright(base));
+        marker.centre.teleport(Effects.upright(centre));
+        marker.range.teleport(Effects.upright(bar));
+        marker.range.text(rangeBar(plugin.states().of(player)));
         arrow(player, marker, placement, now);
+    }
+
+    /** How far out the marker is, as a slider like the one Valorant shows. */
+    private Component rangeBar(States.State state) {
+        double range = plugin.getConfig().getDouble("dark-cover.range");
+        int cells = 14;
+        int at = (int) Math.round((state.coverDistance - MIN_DISTANCE) / Math.max(1, range - MIN_DISTANCE) * (cells - 1));
+        StringBuilder line = new StringBuilder();
+        for (int i = 0; i < cells; i++) line.append(i == at ? '◆' : '━');
+        return Component.text(line.toString(), NamedTextColor.LIGHT_PURPLE)
+                .append(Component.text(String.format("  %.0fm", state.coverDistance), NamedTextColor.WHITE));
     }
 
     private void arrow(Player player, Preview marker, Placement placement, long now) {
         if (!placement.falls()) {
             plugin.effects().remove(marker.arrow);
+            plugin.effects().remove(marker.ground);
             marker.arrow = null;
+            marker.ground = null;
             return;
         }
-        Location above = placement.centre().clone().add(0, 1.1, 0);
+        Location above = placement.centre().clone().add(0, 0.6, 0);
+        Location floor = placement.centre().clone();
+        floor.setY(placement.centre().getY() - REST_HEIGHT + 0.06);
         if (marker.arrow == null || !marker.arrow.isValid()) {
             marker.arrow = plugin.effects().label(above, Component.text("▼", NamedTextColor.GREEN), player);
         }
-        marker.arrow.teleport(Effects.upright(above));
-        double floor = placement.centre().getY() - REST_HEIGHT + 0.1;
-        for (int i = 0; i < 12; i++) {
-            double angle = Math.PI * 2 * i / 12 + now / 15.0;
-            Location at = placement.centre().clone().add(Math.cos(angle) * 1.2, 0, Math.sin(angle) * 1.2);
-            at.setY(floor);
-            Effects.privateDust(player, at, Color.LIME, 1.0f);
+        if (marker.ground == null || !marker.ground.isValid()) {
+            marker.ground = plugin.effects().ring(floor, 2f, Effects.VIOLET, player);
         }
+        marker.arrow.teleport(Effects.upright(above));
+        marker.ground.teleport(Effects.upright(floor));
     }
 
     public void clearPreview(Player player) {
         if (veiled.remove(player.getUniqueId())) player.clearTitle();
         Preview marker = previews.remove(player.getUniqueId());
         if (marker == null) return;
-        plugin.effects().remove(marker.box);
+        plugin.effects().remove(marker.globe);
+        plugin.effects().remove(marker.centre);
+        plugin.effects().remove(marker.range);
+        plugin.effects().remove(marker.ground);
         plugin.effects().remove(marker.arrow);
     }
 
@@ -372,6 +515,7 @@ public final class DarkCover implements Listener {
     }
 
     public void shutdown() {
+        Bukkit.getOnlinePlayers().forEach(this::restoreReach);
         for (Smoke smoke : smokes) {
             plugin.effects().remove(smoke.orb);
             plugin.effects().remove(smoke.shell);

@@ -130,6 +130,7 @@ public final class Skills {
     }
 
     public void cancelAim(Player player) {
+        plugin.darkCover().restoreReach(player);
         States.State state = plugin.states().of(player);
         if (state.aiming == null) return;
         state.aiming = null;

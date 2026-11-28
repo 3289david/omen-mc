@@ -7,6 +7,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockDamageAbortEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -87,6 +88,7 @@ final class InputListener implements Listener {
         States.State state = plugin.states().of(player);
         // dropping an item and using a block also swing the arm
         if (States.now() - state.lastDropTick <= 2 || States.now() - state.lastRightTick <= 2) return;
+        debug(player, "swing");
         plugin.skills().fire(player);
     }
 
@@ -95,9 +97,17 @@ final class InputListener implements Listener {
         if (event.getHand() != EquipmentSlot.HAND || event.getAction() == Action.PHYSICAL) return;
         Player player = event.getPlayer();
         if (!plugin.item().isHeldBy(player)) return;
-        boolean aiming = plugin.states().of(player).aiming != null;
+        States.State state = plugin.states().of(player);
+        boolean aiming = state.aiming != null;
         // without an ability in hand the mouse behaves normally
         if (!aiming && !plugin.ultimate().isShadow(player)) return;
+        if (event.getAction() == Action.LEFT_CLICK_BLOCK && state.aiming == Skill.DARK_COVER) {
+            // Let the server track the dig, so it reports when the button is let go.
+            // The block itself is protected by onBreak.
+            debug(player, "press on block");
+            state.leftDigging = true;
+            return;
+        }
         event.setCancelled(true);
         if (event.getAction().isRightClick()) plugin.skills().altFire(player);
     }
@@ -124,7 +134,30 @@ final class InputListener implements Listener {
         Player player = event.getPlayer();
         if (plugin.item().isHeldBy(player) && plugin.states().of(player).aiming != null) {
             event.setCancelled(true);
+            // The client starts on the block again a few ticks later if still held.
+            States.State state = plugin.states().of(player);
+            state.leftDigging = false;
+            state.leftHeldUntil = Math.max(state.leftHeldUntil, States.now() + 8);
+            debug(player, "dig finished");
         }
+    }
+
+    /** Releasing the left button, or turning away from the block. */
+    @EventHandler
+    public void onDigAbort(BlockDamageAbortEvent event) {
+        Player player = event.getPlayer();
+        States.State state = plugin.states().of(player);
+        if (!state.leftDigging) return;
+        state.leftDigging = false;
+        debug(player, "released");
+    }
+
+    private void debug(Player player, String what) {
+        if (!plugin.getConfig().getBoolean("debug-input")) return;
+        var reach = player.getAttribute(org.bukkit.attribute.Attribute.BLOCK_INTERACTION_RANGE);
+        plugin.getLogger().info("[input] " + player.getName() + " t=" + States.now() + " " + what
+                + " aiming=" + plugin.states().of(player).aiming
+                + " reach=" + (reach == null ? "?" : reach.getValue()));
     }
 
     /** Switching to another item puts the ability away. */

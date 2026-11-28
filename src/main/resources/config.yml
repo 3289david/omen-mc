@@ -57,7 +57,7 @@ paranoia:
 
 # E : 어둠의 장막 (좌클릭 멀리, 우클릭 가까이, E 던지기, R 시점)
 dark-cover:
-  range: 40
+  range: 60
   radius: 5
   duration: 15
   charges: 2
@@ -77,3 +77,6 @@ from-the-shadows:
   # 지도에서 아직 생성되지 않은 지형으로도 이동 허용
   allow-ungenerated: true
   refund-on-cancel: false
+
+# 입력 디버그 로그 (문제 조사용)
+debug-input: false

@@ -222,7 +222,8 @@ def layer_faces(colour, solid, glow, air):
                     pos[others[0]], pos[others[1]] = cell
                     px = cell[ui] - u0 if us > 0 else u1 - 1 - cell[ui]
                     py = cell[vi] - v0 if vs > 0 else v1 - 1 - cell[vi]
-                    image[py, px] = [*colour[tuple(pos)], 255]
+                    texel = colour[tuple(pos)]
+                    image[py, px] = texel if len(texel) == 4 else [*texel, 255]
                 yield face, layer, {ua: (u0, u1), va: (v0, v1)}, image, is_glow
 
 
@@ -254,7 +255,7 @@ def pack_atlas(images, texel):
 def build_model(name, colour, solid, glow, display, texel=4, extent=(-16.0, 32.0)):
     res = solid.shape[0]
     unit = (extent[1] - extent[0]) / res
-    faces = list(layer_faces(colour, solid, glow, exterior_air(solid) if name != 'smoke' else ~np.pad(solid, 1)))
+    faces = list(layer_faces(colour, solid, glow, ~np.pad(solid, 1) if name in HOLLOW else exterior_air(solid)))
     atlas, places, size = pack_atlas([f[3] for f in faces], texel)
     elements = []
     for i, (face, layer, bounds, image, is_glow) in enumerate(faces):
@@ -293,6 +294,29 @@ def build_model(name, colour, solid, glow, display, texel=4, extent=(-16.0, 32.0
 
 
 # ---------------------------------------------------------------- other assets
+# Shells seen from inside and outside alike
+HOLLOW = ('smoke', 'cover_preview')
+
+
+def cover_preview(res=32):
+    """See-through violet globe with brighter grid lines: the size of the smoke being aimed."""
+    centre = (res - 1) / 2
+    grid = np.indices((res, res, res)).transpose(1, 2, 3, 0) - centre
+    dist = np.linalg.norm(grid, axis=-1)
+    outer = res / 2
+    solid = (dist <= outer) & (dist > outer - 1.3)
+    x, y, z = grid[..., 0], grid[..., 1], grid[..., 2]
+    latitude = np.degrees(np.arcsin(np.clip(y / np.maximum(dist, 1e-6), -1, 1)))
+    longitude = np.degrees(np.arctan2(z, x))
+    lines = (np.abs((latitude + 90) % 30 - 15) > 12.5) | (np.abs(longitude % 45 - 22.5) > 20)
+    rim = np.abs(latitude) < 4  # the band at ground level when the smoke sits on the floor
+    colour = np.zeros((res, res, res, 4), np.uint8)
+    colour[solid] = [120, 55, 230, 50]
+    colour[solid & lines] = [165, 100, 255, 160]
+    colour[solid & rim] = [215, 175, 255, 225]
+    return colour, solid, solid.copy()
+
+
 def smoke_sphere(res=32):
     centre = (res - 1) / 2
     grid = np.indices((res, res, res)).transpose(1, 2, 3, 0) - centre
@@ -410,6 +434,7 @@ def main():
     fbx_model('gauntlet', 'Omen_Shadow_Gauntlet_', args.res, GAUNTLET_DISPLAY)
     fbx_model('paranoia', 'Paranoia_Projectile', 40, PROJECTILE_DISPLAY)
     build_model('smoke', *smoke_sphere(), {}, texel=2)
+    build_model('cover_preview', *cover_preview(), {}, texel=2)
     ring_model()
     overlay_textures()
     write_json(PACK / 'pack.mcmeta', {'pack': {
